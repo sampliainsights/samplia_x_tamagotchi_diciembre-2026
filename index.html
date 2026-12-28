@@ -7138,14 +7138,21 @@
       dates: 'Del 01 al 13 de diciembre de 2026',
       slug: 'Tamagotchi-30-aniversario_Plaza-Callao'
     };
-    const PUB_KEY = '2PACX-1vQtU-YHiOJYY6VP-NKo8QW5NI0lqMJOQiqxtGsASjYyoLKkZJ-9Hu8N6_jiiVPr0NHd7wDcifs7qGu0';
-    const PUB_GID = '701175801';
-    const PUB_BASE = 'https://docs.google.com/spreadsheets/d/e/' + PUB_KEY;
-    const SOURCES = [
-      { n: 'csv', u: PUB_BASE + '/pub?gid=' + PUB_GID + '&single=true&output=csv' },
-      { n: 'tsv', u: PUB_BASE + '/pub?gid=' + PUB_GID + '&single=true&output=tsv' },
-      { n: 'pubhtml', u: PUB_BASE + '/pubhtml?gid=' + PUB_GID + '&single=true' }
+    /* Dos pestañas publicadas que se unen. El orden importa: si un usuario
+       está en las dos, vale la fila de la última. */
+    const SHEETS = [
+      { n: 'hoja anterior', key: '2PACX-1vQtU-YHiOJYY6VP-NKo8QW5NI0lqMJOQiqxtGsASjYyoLKkZJ-9Hu8N6_jiiVPr0NHd7wDcifs7qGu0', gid: '701175801' },
+      { n: 'hoja nueva', key: '2PACX-1vSW_cL8EBIwpDSH_5M28tWYR5T4zFHPwB7rrUU1ngMWWc_FmFBqoY0ec9JWiwl0nieUsN35vdMtFzEF', gid: '1135262357' }
     ];
+    function sourcesOf(sheet) {
+      const base = 'https://docs.google.com/spreadsheets/d/e/' + sheet.key;
+      const tab = 'gid=' + sheet.gid + '&single=true';
+      return [
+        { n: 'csv', u: base + '/pub?' + tab + '&output=csv' },
+        { n: 'tsv', u: base + '/pub?' + tab + '&output=tsv' },
+        { n: 'pubhtml', u: base + '/pubhtml?' + tab }
+      ];
+    }
     const GENDER_MAP = [
       [/^(f|fem|mujer|femenino|female)/i, 0],
       [/^(m|masc|hombre|masculino|male)/i, 1]
@@ -7625,35 +7632,64 @@
       }).sort((a, z) => z.mean - a.mean || z.top - a.top);
     }
 
-    async function loadData() {
-      let over = null;
-      try { over = new URLSearchParams(location.search).get('csv'); } catch (_) {}
-      const list = (over ? [{ n: 'override', u: over }] : []).concat(SOURCES);
+    /* Lee una hoja probando sus formatos en orden. */
+    async function readSheet(sources) {
       const errs = [];
-      for (const src of list) {
+      for (const src of sources) {
         try {
           const out = buildRows(await fetchOne(src));
           if (!out.rows.length) { errs.push(src.n + ': 0 filas útiles'); continue; }
-          const rows = out.rows;
-          STORE.rows = rows; STORE.hasId = out.hasId; STORE.missing = out.missing; STORE.src = src.n;
-          STORE.sc = { imp: detectScale(rows, Q.imp.items.map(i => i.col), 'grid') };
-          SC_KEYS.forEach(k => { STORE.sc[k] = detectScale(rows, [Q[k].col], k); });
-          STORE.ord = {};
-          SC_KEYS.forEach(k => { STORE.ord[k] = isOrdinal(rows, Q[k]); });
-          STORE.multi = rows.some(r => MULTI_SPLIT.test(cell(r, Q.tasted.col)));
-          STORE.products = catStats(rows, Q.fav.col).all;
-          STORE.filterProducts = [];
-          STORE.state = 'ok';
-          if (out.missing.length) console.warn('[datos] columnas sin encontrar', out.missing);
-          console.info('[datos] origen ' + src.n + ' · ' + rows.length + ' filas', { escalas: STORE.sc, verbales: STORE.ord, multi: STORE.multi, productos: STORE.products, opcionesFiltro: STORE.filterProducts });
-          return;
+          return Object.assign(out, { src: src.n });
         } catch (e) {
           errs.push(String(e.message || e));
         }
       }
-      STORE.state = 'error';
-      STORE.err = errs.join(' · ');
-      console.error('[datos] no se pudo leer la hoja · ' + STORE.err);
+      throw new Error(errs.join(' · '));
+    }
+    /* Une las filas de varias hojas sin repetir usuario. Una columna sólo
+       falta si no está en ninguna. */
+    function mergeSheets(parts) {
+      const rows = [], byId = new Map();
+      parts.forEach(p => p.rows.forEach(rec => {
+        const id = rec.id ? rec.id.toLowerCase() : null;
+        if (id && byId.has(id)) { rows[byId.get(id)] = rec; return; }
+        if (id) byId.set(id, rows.length);
+        rows.push(rec);
+      }));
+      return {
+        rows,
+        hasId: parts.every(p => p.hasId),
+        missing: parts[0].missing.filter(c => parts.every(p => p.missing.includes(c))),
+        src: parts.map(p => p.src).join(' + ')
+      };
+    }
+
+    async function loadData() {
+      let over = null;
+      try { over = new URLSearchParams(location.search).get('csv'); } catch (_) {}
+      try {
+        /* Con ?csv= se lee sólo esa fuente. Si falla una de las dos hojas no
+           se enseña el informe a medias. */
+        const out = over
+          ? await readSheet([{ n: 'override', u: over }])
+          : mergeSheets(await Promise.all(SHEETS.map(sh => readSheet(sourcesOf(sh)))));
+        const rows = out.rows;
+        STORE.rows = rows; STORE.hasId = out.hasId; STORE.missing = out.missing; STORE.src = out.src;
+        STORE.sc = { imp: detectScale(rows, Q.imp.items.map(i => i.col), 'grid') };
+        SC_KEYS.forEach(k => { STORE.sc[k] = detectScale(rows, [Q[k].col], k); });
+        STORE.ord = {};
+        SC_KEYS.forEach(k => { STORE.ord[k] = isOrdinal(rows, Q[k]); });
+        STORE.multi = rows.some(r => MULTI_SPLIT.test(cell(r, Q.tasted.col)));
+        STORE.products = catStats(rows, Q.fav.col).all;
+        STORE.filterProducts = [];
+        STORE.state = 'ok';
+        if (out.missing.length) console.warn('[datos] columnas sin encontrar', out.missing);
+        console.info('[datos] origen ' + out.src + ' · ' + rows.length + ' filas', { escalas: STORE.sc, verbales: STORE.ord, multi: STORE.multi, productos: STORE.products, opcionesFiltro: STORE.filterProducts });
+      } catch (e) {
+        STORE.state = 'error';
+        STORE.err = String(e.message || e);
+        console.error('[datos] no se pudo leer la hoja · ' + STORE.err);
+      }
     }
 
     /* ── Del micro-dato al DATA de la plantilla ────────────────────
