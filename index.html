@@ -3268,7 +3268,10 @@
     body.pdf-mode #chartAge .rot-bars-stage { height: 230px !important; margin-top: 12px !important; }
     body.pdf-mode #ageBadges { flex-wrap: wrap; overflow: visible; }
     body.pdf-mode #s02 .page-left > h3 + .badge-row + #chartAge { margin-top: 0; }
-  </style>
+      .star-quotes-title { margin: 24px 0 10px; }
+    .star-quotes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+    .star-quotes li { padding: 10px 14px; border-left: 3px solid var(--violet); background: color-mix(in srgb, var(--violet) 8%, transparent); border-radius: 4px; font-style: italic; overflow-wrap: anywhere; }
+</style>
 </head>
 <body>
   <a class="skip-link" href="#main">Saltar al contenido</a>
@@ -3573,6 +3576,7 @@
             <h3 class="h3-sub q-title" id="qValue"></h3>
             <div id="chartValue"></div>
             <div id="capValue"></div>
+            <div id="quotesValue"></div>
           </div>
         </div>
       </div>
@@ -7202,6 +7206,37 @@
       return STAR_THEMES[5];
     }
 
+    /* Comentarios favorables de «producto estrella»: respuestas que señalan
+       un producto (o todos), con la ortografía corregida. Quedan fuera las críticas, los
+       «ninguno» y los deseos no cumplidos. */
+    function renderStarQuotes(rows) {
+      const col = Q.value.col;
+      const good = STAR_THEMES.slice(0, 3);
+      const seen = new Set();
+      const quotes = [];
+      /* Respuestas elegidas a mano: salen siempre que estén en la vista. */
+      const pinned = /hello kitty|tamagoc?t?chi [aá]ngel|como tal\. pero|neon planets|muy dif[ií]cil elegir/i;
+      const chosen = [];
+      rows.forEach(r => {
+        const raw = String((r.raw && r.raw[col]) || '');
+        const pin = pinned.test(raw);
+        if (!pin && !good.includes(cell(r, col))) return;
+        let t = raw.trim();
+        /* Ortografía de la cita (la hoja no se toca). */
+        t = t.replace(/tamago(t?)chi/gi, 'Tamagotchi').replace(/\btodo los\b/gi, 'todos los')
+          .replace(/\btipico\b/gi, 'típico')
+          .replace(/hello kitty/gi, 'Hello Kitty').replace(/neon planets/gi, 'Neon Planets').replace(/\bsuper\b/gi, 'súper').replace(/^./, c => c.toUpperCase());
+        const key = t.toLowerCase();
+        if (!t || seen.has(key) || /haberme|no hab[ií]a|tamaccd/i.test(t)) return;
+        seen.add(key);
+        (pin ? chosen : quotes).push(t);
+      });
+      const list = quotes.slice(0, 8).filter(t => !/^(tamagotchi|el 14)$/i.test(t)).concat(chosen);
+      setHTML('quotesValue', list.length
+        ? `<p class="micro-upper star-quotes-title">En sus palabras</p><ul class="star-quotes">${list.map(t => `<li>«${esc(t)}»</li>`).join('')}</ul>`
+        : '');
+    }
+
     /* Tramos de edad: el CASE de BigQuery del brief. */
     const BANDS = ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'];
     function bandOfAge(a) {
@@ -7398,7 +7433,7 @@
       const map = allCols().map(c => Object.assign({}, c, { k: colKey(c.col) }));
       const rows = [], byId = new Map();
       for (const r of recs) {
-        const rec = { id: kId ? (txt(r[kId]) || null) : null, g: toGender(kGen ? r[kGen] : ''), age: toAge(kAge ? r[kAge] : ''), v: {}, n: {} };
+        const rec = { id: kId ? (txt(r[kId]) || null) : null, g: toGender(kGen ? r[kGen] : ''), age: toAge(kAge ? r[kAge] : ''), v: {}, n: {}, raw: {} };
         let any = false;
         for (const m of map) {
           const t0 = m.k ? txt(r[m.k]) : '';
@@ -7407,6 +7442,7 @@
           if (!t) continue;
           any = true;
           rec.v[m.col] = t;
+          if (m.map) rec.raw[m.col] = t0;
           let x = cellNum(t);
           if (!Number.isFinite(x) && m.grid) x = impScore(t);
           if (Number.isFinite(x)) rec.n[m.col] = x;
@@ -8476,6 +8512,7 @@
     function showState(msg) {
       CHART_HOSTS.forEach(id => setHTML(id, noteHTML(msg)));
       CAP_HOSTS.forEach(id => setHTML(id, ''));
+      setHTML('quotesValue', '');
       ['ageBadges', 'gridStrip', 'recStrip', 'npsSegFilters', 'marketRegionFilters'].forEach(id => setHTML(id, ''));
       ['p02a', 'p02b', 'p03a', 'p03b', 'p04a', 'p04b', 'p05a', 'p05b', 'p06a', 'p06b', 'p07a', 'p07b', 'p08a', 'p08b', 'p09a', 'p09b'].forEach(id => setHTML(id, ''));
       LEADS.forEach(id => setLead(id, '—', ''));
@@ -8542,6 +8579,7 @@
         colorFor: l => /^(ninguno|otras)/i.test(l) ? 'var(--neutral-data)' : /^comentarios/i.test(l) ? 'var(--vermilion-tint)' : null,
         capPrefix: 'Pregunta abierta agrupada por temas. '
       }), 'chartValue');
+      guard('comentarios producto estrella', () => renderStarQuotes(viewRows()), 'quotesValue');
       /* 06 */
       const impItem = Q.imp.items[0];
       const impAnalysis = STORE.sc.imp && STORE.sc.imp.numeric
